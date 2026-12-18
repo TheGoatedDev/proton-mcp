@@ -106,7 +106,7 @@ export class BridgeSupervisor extends EventEmitter {
     });
 
     try {
-      const config = await this.waitForConfig();
+      const config = await this.waitForConfig(child);
       const controller = new BridgeController(connectBridge(config, this.opts.protoPath));
       controller.on("streamEnd", () => this.emit("streamEnd"));
       await controller.start();
@@ -115,15 +115,19 @@ export class BridgeSupervisor extends EventEmitter {
       this.emit("ready", controller);
       for (const w of this.waiters.splice(0)) w(controller);
     } catch (err) {
+      if (child.exitCode !== null || child.signalCode !== null) return; // exit already logged and retried
       this.emit("error", err);
       if (child.exitCode === null) child.kill("SIGTERM"); // exit handler restarts it
     }
   }
 
-  private async waitForConfig() {
+  private async waitForConfig(child: ChildProcess) {
     const deadline = Date.now() + (this.opts.startTimeoutMs ?? 60_000);
     while (Date.now() < deadline) {
       if (this.stopped) throw new Error("stopped");
+      // This start died (e.g. another Bridge holds the lock); the exit handler retries.
+      if (child.exitCode !== null || child.signalCode !== null)
+        throw new Error("bridge exited before it was ready");
       try {
         if (existsSync(this.configPath())) return readServerConfig(this.configPath());
       } catch {

@@ -104,23 +104,22 @@ export function createApp(deps: AppDeps) {
     ),
   );
 
+  // Liveness of the gateway: always 200. Bridge state is in the body, because during a rolling
+  // update the new container's Bridge waits for the old one to release its lock on the volume.
   app.get("/healthz", (c) => {
     const bridge = deps.bridge.current();
     const s = bridge?.getStatus();
     const ok = !!s?.connected && !s.keychainMissing;
-    return c.json(
-      {
-        ok,
-        bridge: {
-          connected: !!s?.connected,
-          loggedIn: !!bridge?.hasUser(),
-          syncing: !!s?.syncing,
-          keychainMissing: !!s?.keychainMissing,
-          keychain: s?.keychain ?? null,
-        },
+    return c.json({
+      ok,
+      bridge: {
+        connected: !!s?.connected,
+        loggedIn: !!bridge?.hasUser(),
+        syncing: !!s?.syncing,
+        keychainMissing: !!s?.keychainMissing,
+        keychain: s?.keychain ?? null,
       },
-      ok ? 200 : 503,
-    );
+    });
   });
 
   app.route(

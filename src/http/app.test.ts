@@ -208,6 +208,14 @@ describe("HTTP + OAuth + Proton login", () => {
     expect(res.headers.get("www-authenticate")).toContain("oauth-protected-resource/mcp");
   });
 
+  it("healthz stays 200 while Bridge is down, with ok:false", async () => {
+    const s = await setup();
+    await s.sup.stop();
+    const res = await s.req("/healthz");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: false, bridge: { connected: false } });
+  });
+
   it("healthz reports Bridge state without personal data", async () => {
     const s = await setup();
     const body = await (await s.req("/healthz")).json();
