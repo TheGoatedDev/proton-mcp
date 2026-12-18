@@ -1,0 +1,83 @@
+{
+  "name": "proton-mcp",
+  "version": "0.0.0",
+  "description": "Read-only Proton Mail MCP server with Proton Mail Bridge bundled (OAuth-protected Streamable HTTP + stdio)",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "proton-mcp": "dist/stdio.js"
+  },
+  "files": [
+    "dist",
+    "drizzle",
+    "proto",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@12.29.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TheGoatedDev/proton-mcp.git"
+  },
+  "keywords": [
+    "mcp",
+    "proton-mail",
+    "protonmail",
+    "proton-bridge",
+    "model-context-protocol"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev:stdio": "tsx src/stdio.ts",
+    "dev:http": "tsx src/http/main.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test": "vitest run",
+    "hash-password": "tsx src/scripts/hash-password.ts",
+    "db:generate": "drizzle-kit generate",
+    "prepare": "husky || true"
+  },
+  "dependencies": {
+    "@grpc/grpc-js": "catalog:",
+    "@grpc/proto-loader": "catalog:",
+    "@hono/mcp": "catalog:",
+    "@hono/node-server": "catalog:",
+    "@hono/otel": "catalog:",
+    "@modelcontextprotocol/sdk": "catalog:",
+    "@opentelemetry/api": "catalog:",
+    "@opentelemetry/exporter-trace-otlp-http": "catalog:",
+    "@opentelemetry/sdk-node": "catalog:",
+    "@opentelemetry/sdk-trace": "catalog:",
+    "@t3-oss/env-core": "catalog:",
+    "better-sqlite3": "catalog:",
+    "drizzle-orm": "catalog:",
+    "hono": "catalog:",
+    "hono-rate-limiter": "catalog:",
+    "html-to-text": "catalog:",
+    "imapflow": "catalog:",
+    "nodemailer": "catalog:",
+    "pino": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "catalog:",
+    "@commitlint/cli": "catalog:",
+    "@commitlint/config-conventional": "catalog:",
+    "@opentelemetry/context-async-hooks": "catalog:",
+    "@types/better-sqlite3": "catalog:",
+    "@types/html-to-text": "catalog:",
+    "@types/node": "catalog:",
+    "@types/nodemailer": "catalog:",
+    "drizzle-kit": "catalog:",
+    "husky": "catalog:",
+    "lint-staged": "catalog:",
+    "syncpack": "catalog:",
+    "testcontainers": "catalog:",
+    "tsx": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
