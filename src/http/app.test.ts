@@ -213,7 +213,13 @@ describe("HTTP + OAuth + Proton login", () => {
     const body = await (await s.req("/healthz")).json();
     expect(body).toEqual({
       ok: true,
-      bridge: { connected: true, loggedIn: false, syncing: false, keychainMissing: false },
+      bridge: {
+        connected: true,
+        loggedIn: false,
+        syncing: false,
+        keychainMissing: false,
+        keychain: "pass-app",
+      },
     });
   });
 

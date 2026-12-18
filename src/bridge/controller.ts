@@ -15,6 +15,8 @@ export type LoginStep =
 export interface BridgeStatus {
   connected: boolean;
   keychainMissing: boolean;
+  /** Bridge's keychain helper, e.g. "pass-app". Empty means it fell back to an unencrypted vault. */
+  keychain?: string;
   user?: { id: string; state: User["state"]; addressCount: number };
   syncing: boolean;
   syncProgress?: number;
@@ -99,6 +101,8 @@ export class BridgeController extends EventEmitter {
       await this.rpc.SetIsAutomaticUpdateOn({ value: false });
     if (!(await this.rpc.IsTelemetryDisabled()).value)
       await this.rpc.SetIsTelemetryDisabled({ value: true });
+    this.status.keychain = (await this.rpc.CurrentKeychain()).value;
+    if (!this.status.keychain) this.status.keychainMissing = true;
     this.status.connected = true;
     await this.refreshUser();
   }

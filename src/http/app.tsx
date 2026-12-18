@@ -116,6 +116,7 @@ export function createApp(deps: AppDeps) {
           loggedIn: !!bridge?.hasUser(),
           syncing: !!s?.syncing,
           keychainMissing: !!s?.keychainMissing,
+          keychain: s?.keychain ?? null,
         },
       },
       ok ? 200 : 503,

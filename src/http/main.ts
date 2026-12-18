@@ -20,7 +20,17 @@ const bridge = new BridgeSupervisor({
   log: (line) => log.info({ bridge: true }, line),
 });
 bridge.on("ready", (c: BridgeController) => {
-  log.info({ loggedIn: c.hasUser(), restarts: bridge.restartCount }, "bridge connected");
+  const status = c.getStatus();
+  log.info(
+    { loggedIn: c.hasUser(), keychain: status.keychain, restarts: bridge.restartCount },
+    "bridge connected",
+  );
+  if (status.keychainMissing) {
+    log.fatal(
+      "Bridge has no usable keychain (pass/gpg). Refusing to run with an unencrypted vault.",
+    );
+    void shutdown(1);
+  }
   // Without a keychain Bridge falls back to a vault with a fixed key. Refuse to run like that.
   c.once("keychainMissing", () => {
     log.fatal(

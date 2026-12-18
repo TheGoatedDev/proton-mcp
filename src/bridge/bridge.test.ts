@@ -56,6 +56,7 @@ describe("Bridge supervisor and login (fake Bridge)", () => {
     expect(st).toMatchObject({ autoUpdate: false, telemetryDisabled: true });
     expect(st.calls).toEqual(expect.arrayContaining(["RunEventStream", "GuiReady"]));
     expect(bridge.hasUser()).toBe(false);
+    expect(bridge.getStatus()).toMatchObject({ keychain: "pass-app", keychainMissing: false });
     await expect(bridge.imapCredentials()).rejects.toBeInstanceOf(NotLoggedInError);
   });
 
