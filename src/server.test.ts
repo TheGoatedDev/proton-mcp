@@ -83,3 +83,10 @@ describe("MCP tools", () => {
     expect(r.isError).toBe(true);
   });
 });
+
+describe("save_draft", () => {
+  it("is absent unless READONLY=false", async () => {
+    const { client } = await connect(() => fakeMail());
+    expect((await client.listTools()).tools.map((t) => t.name)).not.toContain("save_draft");
+  });
+});

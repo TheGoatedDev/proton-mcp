@@ -6,6 +6,7 @@ import {
   type MessageEnvelopeObject,
   type MessageStructureObject,
 } from "imapflow";
+import MailComposer from "nodemailer/lib/mail-composer";
 
 export interface ImapCredentials {
   host: string;
@@ -277,7 +278,8 @@ export interface MailClient {
   readMessage(id: string, maxChars?: number): Promise<FullMessage>;
   getThread(id: string): Promise<MessageSummary[]>;
   listAttachments(id: string): Promise<Attachment[]>;
-  saveDraft(d: DraftInput, fromAddress: string): Promise<{ id?: string }>;
+  /** Appends a draft to the Drafts folder, from the logged-in address. Nothing is sent. */
+  saveDraft(d: DraftInput): Promise<{ id?: string }>;
   roleOf(path: string): Promise<FolderRole>;
   close(): Promise<void>;
 }
@@ -287,11 +289,13 @@ export function createMailClient(getCredentials: () => Promise<ImapCredentials>)
   let conn: ImapFlow | undefined;
   let connecting: Promise<ImapFlow> | undefined;
   let folderCache: { at: number; folders: Folder[] } | undefined;
+  let username = "";
 
   async function connect(): Promise<ImapFlow> {
     if (conn?.usable) return conn;
     connecting ??= (async () => {
       const c = await getCredentials();
+      username = c.username;
       const client = new ImapFlow({
         host: c.host,
         port: c.port,
@@ -476,7 +480,8 @@ export function createMailClient(getCredentials: () => Promise<ImapCredentials>)
           flagged: !!m.flags?.has("\\Flagged"),
           hasAttachments: attachments.length > 0,
           size: m.size,
-          inReplyTo: m.envelope?.inReplyTo,
+          // Some servers leave the envelope field empty; the header is the source of truth.
+          inReplyTo: m.envelope?.inReplyTo || splitRefs(headerValue(m.headers, "in-reply-to"))[0],
           references: splitRefs(headerValue(m.headers, "references")),
           body: fence(cut.text),
           bodyFormat: part ? (part.html ? "html-converted" : "text") : "none",
@@ -490,7 +495,7 @@ export function createMailClient(getCredentials: () => Promise<ImapCredentials>)
       const m = await withMessage(id, async (_c, msg) => msg);
       const ids = new Set<string>([
         ...splitRefs(headerValue(m.headers, "references")),
-        ...splitRefs(m.envelope?.inReplyTo),
+        ...splitRefs(m.envelope?.inReplyTo || headerValue(m.headers, "in-reply-to")),
       ]);
       if (m.envelope?.messageId) ids.add(m.envelope.messageId);
       const folder = await defaultSearchFolder();
@@ -513,8 +518,35 @@ export function createMailClient(getCredentials: () => Promise<ImapCredentials>)
       return withMessage(id, async (_c, m) => attachmentsOf(m.bodyStructure));
     },
 
-    async saveDraft(_d, _from) {
-      throw new Error("not implemented");
+    async saveDraft(d) {
+      const drafts =
+        (await pathFor("drafts")) ?? (await listFolders()).find((f) => f.path === "Drafts")?.path;
+      if (!drafts) throw new MailError("no_drafts_folder", "No Drafts folder found.");
+      let threading: { inReplyTo?: string; references?: string[] } = {};
+      if (d.inReplyTo) {
+        const orig = await withMessage(d.inReplyTo, async (_c, m) => m);
+        const mid = orig.envelope?.messageId;
+        const refs = splitRefs(headerValue(orig.headers, "references"));
+        threading = mid ? { inReplyTo: mid, references: [...refs, mid] } : {};
+      }
+      await connect(); // sets username
+      const raw = await new MailComposer({
+        from: username,
+        to: d.to,
+        cc: d.cc,
+        subject: d.subject,
+        text: d.body,
+        inReplyTo: threading.inReplyTo,
+        references: threading.references,
+      })
+        .compile()
+        .build();
+      const c = await connect();
+      const res = await c.append(drafts, raw, ["\\Draft", "\\Seen"]);
+      folderCache = undefined;
+      return res && res.uid !== undefined && res.uidValidity !== undefined
+        ? { id: encodeId(drafts, res.uidValidity, res.uid) }
+        : {};
     },
 
     async close() {

@@ -181,5 +181,25 @@ export function createMcpServer(opts: ServerOptions): McpServer {
     },
   );
 
+  if (opts.readonly === false) {
+    tool(
+      "save_draft",
+      "Save a plain-text draft in Proton's Drafts folder, from your address. It is not sent: you review and send it in Proton. Give inReplyTo (a message id) to thread it as a reply.",
+      {
+        to: z.array(z.string().email()).min(1).max(50).describe("Recipient addresses."),
+        cc: z.array(z.string().email()).max(50).optional().describe("Cc addresses."),
+        subject: z.string().max(998).describe("Subject line."),
+        body: z.string().max(100_000).describe("Plain-text body."),
+        inReplyTo: id.optional().describe("Message id this draft replies to."),
+      },
+      async (mail, a) => {
+        const saved = await mail.saveDraft(a);
+        event.set({ "app.mail.draft_saved": true, "app.mail.folder_role": "drafts" });
+        return { saved: true, ...saved };
+      },
+      { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    );
+  }
+
   return server;
 }

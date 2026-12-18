@@ -41,7 +41,7 @@ afterEach(async () => {
   }
 });
 
-async function setup(over: Partial<FakeScenario> = {}) {
+async function setup(over: Partial<FakeScenario> = {}, readonly = true) {
   const sc = fakeScenario({
     imapPort: box.creds.port,
     imapPassword: IMAP_PASS,
@@ -65,6 +65,7 @@ async function setup(over: Partial<FakeScenario> = {}) {
     publicUrl: PUBLIC,
     bridge: sup,
     mail,
+    readonly,
     now: () => clock,
   });
   const req = (path: string, init?: RequestInit) => app.request(new URL(path, PUBLIC), init);
@@ -427,6 +428,17 @@ describe("HTTP + OAuth + Proton login", () => {
       (await mcp(s.req, access_token, { jsonrpc: "2.0", id: 1, method: "tools/list" })).status,
     ).toBe(401);
     expect(s.sup.current()?.hasUser()).toBe(false);
+  });
+
+  it("READONLY=false adds save_draft", async () => {
+    const s = await setup({}, false);
+    const { access_token } = await fullLogin(s.req);
+    const list = (await (
+      await mcp(s.req, access_token, { jsonrpc: "2.0", id: 2, method: "tools/list" })
+    ).json()) as {
+      result: { tools: { name: string }[] };
+    };
+    expect(list.result.tools.map((t) => t.name)).toContain("save_draft");
   });
 
   it("tools explain when Bridge has no account", async () => {

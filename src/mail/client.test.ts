@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MESSAGES, SECRET_BODY, SECRET_SUBJECT, SENDER } from "../../test/fixtures.ts";
-import { type Mailbox, seed, startGreenMail } from "../../test/greenmail.ts";
+import { type Mailbox, seed, startGreenMail, USER } from "../../test/greenmail.ts";
 import {
   attachmentsOf,
   bodyPartOf,
@@ -89,7 +89,7 @@ describe("against an IMAP server", () => {
 
   beforeAll(async () => {
     box = await startGreenMail();
-    await seed(box.creds, MESSAGES, ["Archive2026"]);
+    await seed(box.creds, MESSAGES, ["Archive2026", "Drafts"]);
     mail = createMailClient(async () => box.creds);
   }, 120_000);
   afterAll(async () => {
@@ -180,6 +180,26 @@ describe("against an IMAP server", () => {
     const [reply] = (await mail.searchMessages({ subject: `Re: ${SECRET_SUBJECT}` })).items;
     const thread = await mail.getThread(reply?.id ?? "");
     expect(thread.map((m) => m.messageId)).toEqual(["<root@sender.test>", "<reply1@other.test>"]);
+  });
+
+  it("saves a threaded reply draft in Drafts", async () => {
+    const [orig] = (await mail.searchMessages({ subject: `Re: ${SECRET_SUBJECT}` })).items;
+    const saved = await mail.saveDraft({
+      to: ["bob@other.test"],
+      subject: "Re: plan",
+      body: "Draft body here",
+      inReplyTo: orig?.id,
+    });
+    expect(saved.id).toBeDefined();
+    const draft = await mail.readMessage(saved.id ?? "");
+    expect(draft).toMatchObject({
+      folder: "Drafts",
+      subject: "Re: plan",
+      from: [{ address: USER }],
+      inReplyTo: "<reply1@other.test>",
+      references: ["<root@sender.test>", "<reply1@other.test>"],
+    });
+    expect(draft.body).toContain("Draft body here");
   });
 
   it("rejects a stale id", async () => {

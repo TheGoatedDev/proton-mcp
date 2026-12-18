@@ -9,6 +9,6 @@ import { createMcpServer } from "./server.ts";
 const env = stdioEnv();
 const creds = stdioCredentials(env);
 const mail = createMailClient(async () => creds);
-const server = createMcpServer({ getMail: () => mail, transport: "stdio" });
+const server = createMcpServer({ getMail: () => mail, transport: "stdio", readonly: env.READONLY });
 await server.connect(new StdioServerTransport());
 process.stdin.once("end", () => void mail.close());
