@@ -10,8 +10,8 @@ chmod 700 "$GNUPGHOME"
 if [ ! -f "$HOME/.password-store/.gpg-id" ]; then
   gpg --batch --pinentry-mode loopback --passphrase '' \
     --quick-gen-key "proton-mcp bridge vault <bridge@localhost>" default default never >/dev/null 2>&1
-  fpr=$(gpg --batch --list-secret-keys --with-colons | awk -F: '/^fpr/ { print $10; exit }')
-  pass init "$fpr" >/dev/null
+  fingerprint=$(gpg --batch --list-secret-keys --with-colons | awk -F: '/^fpr/ { print $10; exit }')
+  pass init "$fingerprint" >/dev/null
   echo "entrypoint: created GPG key and pass store for Bridge's vault"
 fi
 exec "$@"

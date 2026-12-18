@@ -1,2 +1,6 @@
 [files]
 extend-exclude = ["proto/", "pnpm-lock.yaml", "drizzle/"]
+
+[default.extend-words]
+# gpg --with-colons record type
+fpr = "fpr"
