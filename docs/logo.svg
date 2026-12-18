@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">proton-mcp</title>
+  <rect width="128" height="128" rx="28" fill="#14161a"/>
+  <!-- an envelope: the mailbox being read -->
+  <rect x="24" y="36" width="80" height="56" rx="8" fill="none" stroke="#f4f4f5" stroke-width="6"/>
+  <path d="M28 42l36 28 36-28" fill="none" stroke="#a78bfa" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- baseline: read-only, nothing below it moves -->
+  <path d="M24 108h80" stroke="#a78bfa" stroke-width="6" stroke-linecap="round"/>
+</svg>
