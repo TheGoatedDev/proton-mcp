@@ -1,6 +1,6 @@
 {
   "name": "proton-mcp",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "description": "Read-only Proton Mail MCP server with Proton Mail Bridge bundled (OAuth-protected Streamable HTTP + stdio)",
   "license": "MIT",
   "type": "module",
