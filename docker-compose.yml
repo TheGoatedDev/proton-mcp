@@ -1,0 +1,17 @@
+services:
+  proton-mcp:
+    build: .
+    image: ghcr.io/thegoateddev/proton-mcp:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:?run pnpm hash-password}
+      READONLY: ${READONLY:-true}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    volumes:
+      - proton-mcp-data:/data
+
+volumes:
+  proton-mcp-data:

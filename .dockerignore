@@ -5,5 +5,7 @@ dist
 .husky
 coverage
 data
+proto
 *.db
 .env*
+test
