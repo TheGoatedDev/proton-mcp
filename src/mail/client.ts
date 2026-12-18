@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { htmlToText } from "html-to-text";
 import {
   type FetchMessageObject,
@@ -296,7 +297,8 @@ export function createMailClient(getCredentials: () => Promise<ImapCredentials>)
         port: c.port,
         secure: c.secure ?? false,
         auth: { user: c.username, pass: c.password },
-        tls: c.ca ? { ca: c.ca, servername: c.host } : undefined,
+        // An IP host is checked against the cert's IP SAN; SNI must not carry an IP.
+        tls: c.ca ? { ca: c.ca, ...(isIP(c.host) ? {} : { servername: c.host }) } : undefined,
         logger: false,
       });
       client.on("error", () => {

@@ -29,12 +29,15 @@
     "model-context-protocol"
   ],
   "scripts": {
+    "fetch:proto": "node scripts/fetch-proto.mjs",
+    "prebuild": "pnpm fetch:proto",
     "build": "tsc -p tsconfig.build.json",
     "dev:stdio": "tsx src/stdio.ts",
     "dev:http": "tsx src/http/main.ts",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
     "format": "biome check --write .",
+    "pretest": "pnpm fetch:proto",
     "test": "vitest run",
     "hash-password": "tsx src/scripts/hash-password.ts",
     "db:generate": "drizzle-kit generate",
