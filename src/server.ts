@@ -14,6 +14,8 @@ export interface ServerOptions {
   /** Returns the mail client, or throws a MailUnavailableError with a message for the model. */
   getMail: () => MailClient | Promise<MailClient>;
   transport: "stdio" | "http";
+  /** false registers save_draft. Default true: read tools only. */
+  readonly?: boolean;
 }
 
 /** Bridge not logged in or still syncing: the model gets the message, not a stack trace. */
