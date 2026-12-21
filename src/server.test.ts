@@ -7,7 +7,7 @@ import { createMcpServer, MailUnavailableError, type ServerOptions } from "./ser
 const fakeMail = (over: Partial<MailClient> = {}): MailClient =>
   ({
     listFolders: async () => [
-      { path: "INBOX", name: "INBOX", role: "inbox", messages: 1, unread: 0 },
+      { path: "INBOX", name: "INBOX", role: "inbox", kind: "folder", messages: 1, unread: 0 },
     ],
     roleOf: async () => "inbox",
     listMessages: async () => ({ items: [] }),
@@ -18,12 +18,16 @@ const fakeMail = (over: Partial<MailClient> = {}): MailClient =>
     getThread: async () => [],
     listAttachments: async () => [],
     saveDraft: async () => ({}),
+    moveMessage: async (id, folder) => ({ id: `${id}-moved`, folder, moved: true }),
+    setStarred: async (_id, starred) => ({ starred }),
+    addLabel: async () => ({ changed: true }),
+    removeLabel: async () => ({ changed: true }),
     close: async () => undefined,
     ...over,
   }) as MailClient;
 
-export async function connect(getMail: ServerOptions["getMail"]) {
-  const server = createMcpServer({ getMail, transport: "stdio" });
+export async function connect(getMail: ServerOptions["getMail"], readonly?: boolean) {
+  const server = createMcpServer({ getMail, transport: "stdio", readonly });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await server.connect(a);
   const client = new Client({ name: "test", version: "0" });
@@ -57,7 +61,9 @@ describe("MCP tools", () => {
     const { call } = await connect(() => fakeMail());
     const r = await call("list_folders");
     expect(r.structuredContent).toEqual({
-      folders: [{ path: "INBOX", name: "INBOX", role: "inbox", messages: 1, unread: 0 }],
+      folders: [
+        { path: "INBOX", name: "INBOX", role: "inbox", kind: "folder", messages: 1, unread: 0 },
+      ],
     });
   });
 
@@ -84,9 +90,85 @@ describe("MCP tools", () => {
   });
 });
 
-describe("save_draft", () => {
-  it("is absent unless READONLY=false", async () => {
+const WRITE_TOOLS = ["add_label", "move_message", "remove_label", "save_draft", "set_starred"];
+
+describe("write tools", () => {
+  it("are absent unless READONLY=false", async () => {
     const { client } = await connect(() => fakeMail());
-    expect((await client.listTools()).tools.map((t) => t.name)).not.toContain("save_draft");
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    for (const w of WRITE_TOOLS) expect(names).not.toContain(w);
+  });
+
+  it("READONLY=false adds exactly the organise tools: no send, no delete", async () => {
+    const { client } = await connect(() => fakeMail(), false);
+    const { tools } = await client.listTools();
+    const writes = tools.filter((t) => !t.annotations?.readOnlyHint).map((t) => t.name);
+    expect(writes.sort()).toEqual(WRITE_TOOLS);
+    for (const t of tools) {
+      expect(t.annotations?.destructiveHint ?? false).toBe(false);
+      expect(t.name).not.toMatch(/send|delete|trash|expunge|create_label/);
+    }
+  });
+
+  it("passes arguments through and returns results", async () => {
+    const calls: unknown[] = [];
+    const { call } = await connect(
+      () =>
+        fakeMail({
+          moveMessage: async (id, folder) => {
+            calls.push(["move", id, folder]);
+            return { id: "new", folder, moved: true };
+          },
+          setStarred: async (id, starred) => {
+            calls.push(["star", id, starred]);
+            return { starred };
+          },
+          addLabel: async (id, label) => {
+            calls.push(["add", id, label]);
+            return { changed: true };
+          },
+          removeLabel: async (id, label) => {
+            calls.push(["remove", id, label]);
+            return { changed: false };
+          },
+        }),
+      false,
+    );
+    expect(
+      (await call("move_message", { id: "1.2.SU5CT1g", folder: "Folders/Work" })).structuredContent,
+    ).toEqual({ id: "new", folder: "Folders/Work", moved: true });
+    expect(
+      (await call("set_starred", { id: "1.2.SU5CT1g", starred: true })).structuredContent,
+    ).toEqual({ starred: true });
+    expect(
+      (await call("add_label", { id: "1.2.SU5CT1g", label: "Labels/X" })).structuredContent,
+    ).toEqual({ changed: true });
+    expect(
+      (await call("remove_label", { id: "1.2.SU5CT1g", label: "Labels/X" })).structuredContent,
+    ).toEqual({ changed: false });
+    expect(calls).toEqual([
+      ["move", "1.2.SU5CT1g", "Folders/Work"],
+      ["star", "1.2.SU5CT1g", true],
+      ["add", "1.2.SU5CT1g", "Labels/X"],
+      ["remove", "1.2.SU5CT1g", "Labels/X"],
+    ]);
+  });
+
+  it("turns refusals into tool errors", async () => {
+    const { call } = await connect(
+      () =>
+        fakeMail({
+          moveMessage: async () => {
+            throw new MailError(
+              "not_allowed",
+              "Messages can only be moved to Inbox, Archive or a custom folder",
+            );
+          },
+        }),
+      false,
+    );
+    const r = await call("move_message", { id: "1.2.SU5CT1g", folder: "Trash" });
+    expect(r.isError).toBe(true);
+    expect(r.content[0]?.text).toMatch(/only be moved/);
   });
 });

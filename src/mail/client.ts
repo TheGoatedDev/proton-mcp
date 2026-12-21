@@ -29,10 +29,19 @@ export type FolderRole =
   | "archive"
   | "other";
 
+/**
+ * What a mailbox is in Proton terms. Bridge shows custom folders under `Folders/` and labels
+ * under `Labels/`. A message lives in exactly one folder (Inbox, Archive or a custom folder) and
+ * can have any number of labels. Everything else (Sent, Drafts, Trash, Spam, All Mail, Starred,
+ * Scheduled) is "system": never a move target and never a label.
+ */
+export type FolderKind = "folder" | "label" | "system";
+
 export interface Folder {
   path: string;
   name: string;
   role: FolderRole;
+  kind: FolderKind;
   messages?: number;
   unread?: number;
 }
@@ -101,7 +110,16 @@ export interface DraftInput {
 
 export class MailError extends Error {
   constructor(
-    readonly code: "stale_id" | "bad_id" | "not_found" | "bad_cursor" | "no_drafts_folder",
+    readonly code:
+      | "stale_id"
+      | "bad_id"
+      | "not_found"
+      | "bad_cursor"
+      | "no_drafts_folder"
+      | "not_allowed"
+      | "ambiguous"
+      | "unsupported"
+      | "failed",
     message: string,
   ) {
     super(message);
@@ -123,6 +141,19 @@ const ROLES: Record<string, FolderRole> = {
   "\\Junk": "junk",
   "\\Archive": "archive",
 };
+
+export const FOLDER_PREFIX = "Folders";
+export const LABEL_PREFIX = "Labels";
+
+export function kindOf(path: string, role: FolderRole, delimiter?: string): FolderKind {
+  if (role === "inbox" || role === "archive") return "folder";
+  if (!delimiter) return "system";
+  const [top, ...rest] = path.split(delimiter);
+  if (rest.length === 0 || rest.some((s) => s === "")) return "system";
+  if (top === FOLDER_PREFIX) return "folder";
+  if (top === LABEL_PREFIX) return "label";
+  return "system";
+}
 
 // --- ids --------------------------------------------------------------------------------------
 // An IMAP UID only means something inside one folder at one UIDVALIDITY, so the id carries all three.
@@ -280,6 +311,14 @@ export interface MailClient {
   listAttachments(id: string): Promise<Attachment[]>;
   /** Appends a draft to the Drafts folder, from the logged-in address. Nothing is sent. */
   saveDraft(d: DraftInput): Promise<{ id?: string }>;
+  /** Moves a message to Inbox, Archive or a custom folder. Never to Trash, Spam or any system box. */
+  moveMessage(id: string, folder: string): Promise<{ id?: string; folder: string; moved: boolean }>;
+  /** Stars or unstars a message (IMAP \Flagged, Proton's Starred). */
+  setStarred(id: string, starred: boolean): Promise<{ starred: boolean }>;
+  /** Adds an existing label. The message stays in its folder. */
+  addLabel(id: string, label: string): Promise<{ changed: boolean }>;
+  /** Removes a label. Only the label goes; the message stays in its folder. */
+  removeLabel(id: string, label: string): Promise<{ changed: boolean }>;
   roleOf(path: string): Promise<FolderRole>;
   close(): Promise<void>;
 }
@@ -324,15 +363,20 @@ export function createMailClient(getCredentials: () => Promise<ImapCredentials>)
     if (folderCache && folderCache.at > Date.now() - 60_000) return folderCache.folders;
     const c = await connect();
     const list = await c.list({ statusQuery: { messages: true, unseen: true } });
-    const folders = list.map((f) => ({
-      path: f.path,
-      name: f.name,
-      role:
+    const folders = list.map((f) => {
+      const role: FolderRole =
         (f.specialUse && ROLES[f.specialUse]) ||
-        (f.path.toUpperCase() === "INBOX" ? "inbox" : "other"),
-      messages: f.status?.messages,
-      unread: f.status?.unseen,
-    })) satisfies Folder[];
+        (f.path.toUpperCase() === "INBOX" ? "inbox" : "other");
+      const selectable = !f.flags?.has("\\Noselect") && !f.flags?.has("\\NonExistent");
+      return {
+        path: f.path,
+        name: f.name,
+        role,
+        kind: selectable ? kindOf(f.path, role, f.delimiter) : ("system" as const),
+        messages: f.status?.messages,
+        unread: f.status?.unseen,
+      };
+    }) satisfies Folder[];
     folderCache = { at: Date.now(), folders };
     return folders;
   }
@@ -352,12 +396,15 @@ export function createMailClient(getCredentials: () => Promise<ImapCredentials>)
   async function withFolder<T>(
     folder: string,
     fn: (c: ImapFlow, uidValidity: bigint) => Promise<T>,
+    readOnly = true,
   ) {
     const c = await connect();
-    const lock = await c.getMailboxLock(folder, { readOnly: true });
+    const lock = await c.getMailboxLock(folder, { readOnly });
     try {
       const mb = c.mailbox;
       if (!mb) throw new MailError("not_found", `Folder not found: ${folder}`);
+      if (!readOnly && mb.readOnly)
+        throw new MailError("not_allowed", `Folder is read-only: ${folder}`);
       return await fn(c, mb.uidValidity);
     } finally {
       lock.release();
@@ -439,9 +486,186 @@ export function createMailClient(getCredentials: () => Promise<ImapCredentials>)
     });
   }
 
+  // --- organising -------------------------------------------------------------------------
+  // Each write reads fresh folder info, checks the mailbox kind and uses UID commands only.
+  // Nothing here can send mail or permanently delete a message.
+
+  async function folderInfo(path: string): Promise<Folder> {
+    folderCache = undefined;
+    const f = (await listFolders()).find((x) => x.path === path);
+    if (!f) throw new MailError("not_found", `Folder or label not found: ${path}`);
+    return f;
+  }
+
+  function requireCapability(c: ImapFlow, cap: "MOVE" | "UIDPLUS") {
+    if (!c.capabilities.has(cap))
+      throw new MailError("unsupported", `The mail server does not support ${cap}.`);
+  }
+
+  async function messageIdOf(id: string): Promise<string> {
+    const mid = await withMessage(id, async (_c, m) => m.envelope?.messageId);
+    if (!mid) throw new MailError("unsupported", "This message has no Message-ID header.");
+    return mid;
+  }
+
+  /** UIDs in the selected mailbox whose Message-ID is exactly `mid` (HEADER search is a substring match). */
+  async function exactMatches(c: ImapFlow, mid: string): Promise<number[]> {
+    const found = (await c.search({ header: { "message-id": mid } }, { uid: true })) || [];
+    if (found.length === 0) return [];
+    const exact: number[] = [];
+    for await (const m of c.fetch(found, { uid: true, envelope: true }, { uid: true }))
+      if (m.envelope?.messageId === mid) exact.push(m.uid);
+    return exact;
+  }
+
+  const findIn = (folder: string, mid: string) => withFolder(folder, (c) => exactMatches(c, mid));
+
+  /** The one folder (Inbox, Archive, custom) that holds the message, and its UID there. */
+  async function currentFolder(id: string): Promise<{ folder: string; uid: number }> {
+    const { folder, uid } = decodeId(id);
+    if ((await folderInfo(folder)).kind === "folder") {
+      await withMessage(id, async () => undefined); // stale or missing id fails here
+      return { folder, uid };
+    }
+    // An id from All Mail, Starred or a label: find the folder the message actually lives in.
+    const mid = await messageIdOf(id);
+    const hits: { folder: string; uid: number }[] = [];
+    for (const f of await listFolders()) {
+      if (f.kind !== "folder") continue;
+      for (const u of await findIn(f.path, mid)) hits.push({ folder: f.path, uid: u });
+    }
+    const [hit, ...more] = hits;
+    if (!hit)
+      throw new MailError(
+        "not_allowed",
+        "Only messages in Inbox, Archive or a custom folder can be moved. This one is in Sent, Drafts, Trash or Spam.",
+      );
+    if (more.length > 0)
+      throw new MailError(
+        "ambiguous",
+        "More than one message has this Message-ID. Use the id from the message's own folder.",
+      );
+    return hit;
+  }
+
+  async function moveMessage(id: string, target: string) {
+    const dest = await folderInfo(target);
+    if (dest.kind !== "folder")
+      throw new MailError(
+        "not_allowed",
+        "Messages can only be moved to Inbox, Archive or a custom folder (kind 'folder' in list_folders). Use add_label for labels.",
+      );
+    const src = await currentFolder(id);
+    if (src.folder === dest.path) return { id, folder: dest.path, moved: false };
+    const result = await withFolder(
+      src.folder,
+      async (c) => {
+        requireCapability(c, "MOVE"); // never imapflow's COPY + EXPUNGE fallback
+        const r = await c.messageMove(String(src.uid), dest.path, { uid: true });
+        if (!r) throw new MailError("failed", "The server refused the move.");
+        return r;
+      },
+      false,
+    );
+    folderCache = undefined;
+    const newUid = result.uidMap?.get(src.uid);
+    return {
+      id:
+        newUid !== undefined && result.uidValidity !== undefined
+          ? encodeId(dest.path, result.uidValidity, newUid)
+          : undefined,
+      folder: dest.path,
+      moved: true,
+    };
+  }
+
+  /** Runs fn on a message by id in a read-write lock, after the stale-id check. */
+  async function withWritable<T>(id: string, fn: (c: ImapFlow, uid: number) => Promise<T>) {
+    const { folder, uidValidity, uid } = decodeId(id);
+    return withFolder(
+      folder,
+      async (c, current) => {
+        if (String(current) !== uidValidity)
+          throw new MailError(
+            "stale_id",
+            "This message id is out of date. List or search again to get a fresh id.",
+          );
+        return fn(c, uid);
+      },
+      false,
+    );
+  }
+
+  async function setStarred(id: string, starred: boolean) {
+    await withWritable(id, async (c, uid) => {
+      if (((await c.search({ uid: String(uid) }, { uid: true })) || []).length !== 1)
+        throw new MailError("not_found", "Message not found. It may have been moved or deleted.");
+      const ok = starred
+        ? await c.messageFlagsAdd(String(uid), ["\\Flagged"], { uid: true })
+        : await c.messageFlagsRemove(String(uid), ["\\Flagged"], { uid: true });
+      if (!ok) throw new MailError("failed", "The server refused the flag change.");
+    });
+    folderCache = undefined;
+    return { starred };
+  }
+
+  async function labelInfo(label: string) {
+    const f = await folderInfo(label);
+    if (f.kind !== "label")
+      throw new MailError(
+        "not_allowed",
+        "Not a label. Use a path from list_folders with kind 'label'. New labels can't be created here.",
+      );
+    return f;
+  }
+
+  async function addLabel(id: string, label: string) {
+    const dest = await labelInfo(label);
+    const mid = await messageIdOf(id);
+    if ((await findIn(dest.path, mid)).length > 0) return { changed: false };
+    await withWritable(id, async (c, uid) => {
+      // Bridge maps COPY into a label mailbox to "add label": the message stays where it is.
+      const r = await c.messageCopy(String(uid), dest.path, { uid: true });
+      if (!r) throw new MailError("failed", "The server refused to add the label.");
+    });
+    folderCache = undefined;
+    return { changed: true };
+  }
+
+  async function removeLabel(id: string, label: string) {
+    const src = await labelInfo(label);
+    const mid = await messageIdOf(id);
+    const changed = await withFolder(
+      src.path,
+      async (c) => {
+        // UID EXPUNGE touches only this UID; plain EXPUNGE would also hit other \Deleted messages.
+        requireCapability(c, "UIDPLUS");
+        const [uid, ...more] = await exactMatches(c, mid);
+        if (uid === undefined) return false;
+        if (more.length > 0)
+          throw new MailError(
+            "ambiguous",
+            "More than one message with this Message-ID has the label.",
+          );
+        // In a Bridge label mailbox, expunge only removes the label. Bridge deletes for real only
+        // when expunging from Trash or Drafts, which labelInfo() has ruled out.
+        if (!(await c.messageDelete(String(uid), { uid: true })))
+          throw new MailError("failed", "The server refused to remove the label.");
+        return true;
+      },
+      false,
+    );
+    folderCache = undefined;
+    return { changed };
+  }
+
   return {
     listFolders,
     roleOf,
+    moveMessage,
+    setStarred,
+    addLabel,
+    removeLabel,
 
     async listMessages({ folder = "INBOX", limit, cursor }) {
       return searchPage(folder, { all: true }, limit, cursor);

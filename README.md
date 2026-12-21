@@ -26,7 +26,7 @@
 
 proton-mcp is a [Model Context Protocol](https://modelcontextprotocol.io) server for Proton Mail. The Docker image builds [Proton Mail Bridge](https://github.com/ProtonMail/proton-bridge) from source and runs it next to the MCP server. When a client connects, the OAuth login page asks for your admin password and, the first time, logs Bridge in to Proton for you: password, 2FA code, mailbox password and CAPTCHA if Proton asks for one.
 
-- **Read-only by default.** Folders, lists, search, full messages, threads and attachment lists. Nothing can send, move or delete mail. `READONLY=false` adds one write tool, `save_draft`, which saves a draft you send yourself.
+- **Read-only by default.** Folders, lists, search, full messages, threads and attachment lists. Nothing can send, move or delete mail. `READONLY=false` adds organise tools: `save_draft`, `move_message`, `set_starred`, `add_label` and `remove_label`. Still nothing can send mail, delete it, or move it to Trash or Spam.
 - **No Bridge setup by hand.** No interactive CLI, no copying the Bridge password. The login runs over Bridge's own gRPC API.
 - **Bridge never leaves the container.** It listens on `127.0.0.1` only. The MCP server is the one port you publish.
 - **Built for prompt injection.** Message bodies come back as plain text inside an `<untrusted-email-content>` fence. Search takes structured filters, never raw IMAP.
@@ -62,7 +62,7 @@ On a server, put it behind HTTPS and set `PUBLIC_URL` to the public origin. `/ad
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | `PUBLIC_URL`                                                   | The public origin. It is the OAuth issuer, and the MCP endpoint is `PUBLIC_URL/mcp`. |
 | `ADMIN_PASSWORD_HASH`                                          | The scrypt hash from `pnpm hash-password`. The login page asks for this password.    |
-| `READONLY`                                                     | `true` (default) for read tools only. `false` adds `save_draft`.                     |
+| `READONLY`                                                     | `true` (default) for read tools only. `false` adds the organise tools below.         |
 | `DATABASE_PATH`                                                | SQLite file for OAuth clients and token hashes (default `/data/proton-mcp.db`).      |
 | `PORT`                                                         | Listen port (default `3000`).                                                        |
 | `BRIDGE_LOG_LEVEL`                                             | Bridge's log level (default `warn`).                                                 |
@@ -81,6 +81,12 @@ On a server, put it behind HTTPS and set `PUBLIC_URL` to the public origin. `/ad
 | `get_thread`       | Every message in the conversation, oldest first                                   |
 | `list_attachments` | Attachment names, types and sizes                                                 |
 | `save_draft`       | Only with `READONLY=false`: saves a plain-text draft, threaded when it is a reply |
+| `move_message`     | Only with `READONLY=false`: moves to Inbox, Archive or `Folders/...`; returns the new id |
+| `set_starred`      | Only with `READONLY=false`: stars or unstars (IMAP `\Flagged`)                    |
+| `add_label`        | Only with `READONLY=false`: adds an existing `Labels/...` label                   |
+| `remove_label`     | Only with `READONLY=false`: removes a label; the message stays in its folder      |
+
+`list_folders` gives each mailbox a `kind`: `folder` (Inbox, Archive, `Folders/...`), `label` (`Labels/...`) or `system`. Moves only go to a `folder`, label tools only take a `label`, so Trash, Spam, Sent, Drafts and All Mail are never touched. Bridge turns IMAP MOVE into a folder change, COPY into a label mailbox into "add label", and expunging from a label mailbox into "remove label" (it only deletes for real when expunging from Trash or Drafts). Label removal uses UID EXPUNGE, and moves require the MOVE extension, so no other message is ever expunged. Labels can't be created here.
 
 A message id carries its folder and the folder's UIDVALIDITY, so an id from before a mailbox change fails with a clear error instead of reading a different message.
 
@@ -107,7 +113,7 @@ claude mcp add proton-mail \
 - The client IP comes from `CF-Connecting-IP`, so deploy behind Cloudflare or change `clientIp` in `src/http/app.tsx` for your proxy.
 
 > [!IMPORTANT]
-> Anything that can read your mail can be talked to by your mail. Keep `READONLY` on unless you need drafts, and review drafts before you send them.
+> Anything that can read your mail can be talked to by your mail. Keep `READONLY` on unless you need to organise mail. Review drafts before you send them, and remember a message can ask the model to move or label things.
 
 ## Develop
 

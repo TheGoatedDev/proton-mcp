@@ -43,6 +43,7 @@ const STEPS = new Set<Step>(["admin", "proton", "tfa", "mailbox_password", "hv"]
 
 export function createApp(deps: AppDeps) {
   const now = deps.now ?? Date.now;
+  const readonly = deps.readonly ?? true;
   const publicUrl = new URL(deps.publicUrl);
   const resourceUrl = new URL("/mcp", publicUrl);
 
@@ -74,6 +75,7 @@ export function createApp(deps: AppDeps) {
           requestId={requestId}
           clientName={pending.client.client_name ?? "An MCP client"}
           step="admin"
+          readonly={readonly}
         />,
       ),
   });
@@ -100,7 +102,7 @@ export function createApp(deps: AppDeps) {
 
   app.get("/", (c) =>
     c.text(
-      `proton-mcp: read-only Proton Mail MCP server. Connect your MCP client to ${resourceUrl.href}`,
+      `proton-mcp: ${readonly ? "read-only" : "read and organise (no sending)"} Proton Mail MCP server. Connect your MCP client to ${resourceUrl.href}`,
     ),
   );
 
@@ -129,7 +131,7 @@ export function createApp(deps: AppDeps) {
       issuerUrl: publicUrl.origin, // no trailing slash: issuer must match exactly
       resourceServerUrl: resourceUrl,
       scopesSupported: ["mail:read"],
-      resourceName: "Proton Mail (read-only)",
+      resourceName: readonly ? "Proton Mail (read-only)" : "Proton Mail (read and organise)",
     }),
   );
 
@@ -180,6 +182,7 @@ export function createApp(deps: AppDeps) {
           step={s}
           error={opts.error}
           hvUrl={opts.hvUrl}
+          readonly={readonly}
           username={field("username") || undefined}
         />,
         opts.status ?? 200,
@@ -331,7 +334,7 @@ export function createApp(deps: AppDeps) {
       const server = createMcpServer({
         getMail,
         transport: "http",
-        readonly: deps.readonly ?? true,
+        readonly,
       });
       // JSON responses: the request (and its span) stays open until the tool result is ready.
       const transport = new StreamableHTTPTransport({ enableJsonResponse: true });
