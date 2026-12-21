@@ -14,7 +14,7 @@ export interface ServerOptions {
   /** Returns the mail client, or throws a MailUnavailableError with a message for the model. */
   getMail: () => MailClient | Promise<MailClient>;
   transport: "stdio" | "http";
-  /** false registers save_draft. Default true: read tools only. */
+  /** false registers save_draft, move_message, set_starred, add_label and remove_label. Default true: read tools only. */
   readonly?: boolean;
 }
 
@@ -93,7 +93,7 @@ export function createMcpServer(opts: ServerOptions): McpServer {
 
   tool(
     "list_folders",
-    "List mail folders and labels with message and unread counts. `role` marks Inbox, Sent, Drafts, All Mail, Trash, Spam and Archive.",
+    "List mail folders and labels with message and unread counts. `role` marks Inbox, Sent, Drafts, All Mail, Trash, Spam and Archive. `kind` is 'folder' (a message lives in one: Inbox, Archive, Folders/...), 'label' (Labels/..., any number per message) or 'system'.",
     {},
     async (mail) => {
       const folders = await mail.listFolders();
@@ -198,6 +198,56 @@ export function createMcpServer(opts: ServerOptions): McpServer {
         return { saved: true, ...saved };
       },
       { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    );
+
+    const ORGANISE = {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    };
+
+    tool(
+      "move_message",
+      "Move a message to Inbox, Archive or a custom folder (list_folders entries with kind 'folder'). Trash, Spam, Sent, Drafts and labels are refused. Returns the message's new id; the old id stops working.",
+      {
+        id,
+        folder: z.string().describe("Target folder path from list_folders (kind 'folder')."),
+      },
+      async (mail, a) => {
+        const r = await mail.moveMessage(a.id, a.folder);
+        await role(mail, r.folder);
+        return r;
+      },
+      ORGANISE,
+    );
+
+    tool(
+      "set_starred",
+      "Star or unstar a message (Proton's Starred, IMAP \\Flagged).",
+      { id, starred: z.boolean().describe("true to star, false to unstar.") },
+      async (mail, a) => mail.setStarred(a.id, a.starred),
+      ORGANISE,
+    );
+
+    const label = z
+      .string()
+      .describe("Existing label path from list_folders (kind 'label'). Labels can't be created.");
+
+    tool(
+      "add_label",
+      "Add an existing label to a message. The message stays in its folder.",
+      { id, label },
+      async (mail, a) => mail.addLabel(a.id, a.label),
+      ORGANISE,
+    );
+
+    tool(
+      "remove_label",
+      "Remove a label from a message. Only the label is removed; the message stays in its folder.",
+      { id, label },
+      async (mail, a) => mail.removeLabel(a.id, a.label),
+      ORGANISE,
     );
   }
 

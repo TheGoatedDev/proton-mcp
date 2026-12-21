@@ -452,7 +452,29 @@ describe("HTTP + OAuth + Proton login", () => {
     ).json()) as {
       result: { tools: { name: string }[] };
     };
-    expect(list.result.tools.map((t) => t.name)).toContain("save_draft");
+    expect(list.result.tools.map((t) => t.name)).toEqual(
+      expect.arrayContaining([
+        "save_draft",
+        "move_message",
+        "set_starred",
+        "add_label",
+        "remove_label",
+      ]),
+    );
+  });
+
+  it("login page says what access a client gets", async () => {
+    const ro = await setup();
+    const roClient = await register(ro.req);
+    expect((await startAuthorize(ro.req, roClient.client_id, pkce().challenge)).html).toMatch(
+      /read-only access/,
+    );
+    const rw = await setup({}, false);
+    const rwClient = await register(rw.req);
+    const { html } = await startAuthorize(rw.req, rwClient.client_id, pkce().challenge);
+    expect(html).not.toMatch(/read-only access/);
+    expect(html).toMatch(/move messages/);
+    expect(html).toMatch(/cannot send or delete/);
   });
 
   it("tools explain when Bridge has no account", async () => {

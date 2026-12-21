@@ -47,6 +47,7 @@ export interface StepProps {
   error?: string;
   hvUrl?: string;
   username?: string;
+  readonly?: boolean;
 }
 
 const TITLES: Record<Step, string> = {
@@ -108,11 +109,21 @@ export const StepPage: FC<StepProps> = ({
   error,
   hvUrl,
   username,
+  readonly = true,
 }) => (
   <Layout title={TITLES[step]}>
     <h1>{TITLES[step]}</h1>
     <p class="sub">
-      <strong>{clientName}</strong> wants read-only access to your Proton Mail.
+      {readonly ? (
+        <>
+          <strong>{clientName}</strong> wants read-only access to your Proton Mail.
+        </>
+      ) : (
+        <>
+          <strong>{clientName}</strong> wants to read your Proton Mail and organise it: save drafts,
+          move messages, star them and change labels. It cannot send or delete mail.
+        </>
+      )}
     </p>
     <form method="post" action="/authorize/login">
       {error && (
